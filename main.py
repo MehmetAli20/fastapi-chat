@@ -2,10 +2,10 @@ from datetime import UTC, datetime
 from enum import Enum
 from fastapi import FastAPI, HTTPException, Request, status, Depends
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing import Annotated
 from config import Settings, get_settings
-
+from llm import LLMDep
 
 app = FastAPI()
 
@@ -21,18 +21,31 @@ class Role(str, Enum):
     system = "system"
 
 class Message(BaseModel):
-    role: Role
+    role: ChatRole
     content: str = Field(min_length=1, max_length=4000)
 
 class ChatRequest(BaseModel):
     messages: list[Message] = Field(min_length=1)
-    max_tokens: int = Field(default=256, gt=0, le=1024)
+    max_tokens: int = Field(default=1024, gt=0, le=4096)
+    @field_validator("messages")
+    @classmethod
+    def first_message_must_be_user(cls, messages: list[Message]) -> list[Message]:
+        if messages[0].role is not ChatRole.user:
+            raise ValueError("Ilk mesaj 'user' rolunde olmali")
+        return messages
 
+class ChatRole(str, Enum):
+    user = "user"
+    assistant = "assistant"
+    
 class ChatResponse(BaseModel):
     reply: str
     model: str
     message_count: int
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    stop_reason: str | None
+    input_tokens: int
+    output_tokens: int
 
 @app.exception_handler(LLMUnavailableError)
 async def llm_unavailable_exception_handler(request: Request, exc: LLMUnavailableError):
@@ -68,17 +81,18 @@ async def get_role(role: Role):
     return {"role": role, "is_system": role is Role.system}
 
 @app.post("/chat", response_model=ChatResponse)
-async def chat(request: ChatRequest, settings: SettingsDep):
+async def chat(request: ChatRequest, llm: LLMDep):
     last = request.messages[-1]
-    
     if last.content == "fail":
         raise LLMUnavailableError()
-    if last.content == "crash":
-        raise ValueError("db baglantisi koptu")
-    
-    return{
-        "reply": f"echo: {last.content}",
-        "model": settings.llm_model,
+
+    messages = [{"role": m.role.value, "content": m.content} for m in request.messages]
+    result = await llm.complete(messages, request.max_tokens)
+    return {
+        "reply": result.text,
+        "model": result.model,
         "message_count": len(request.messages),
-        "internal_note": "bu alan disari sizmamali",
+        "stop_reason": result.stop_reason,
+        "input_tokens": result.input_tokens,
+        "output_tokens": result.output_tokens,
     }
