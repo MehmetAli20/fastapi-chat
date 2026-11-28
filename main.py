@@ -6,9 +6,18 @@ from pydantic import BaseModel, Field, field_validator
 from typing import Annotated
 from config import Settings, get_settings
 import logging
-from llm import LLMConfigError, LLMDep, LLMError, LLMTimeoutError, LLMUnavailableError
+from llm import FinishReason, LLMConfigError, LLMDep, LLMError, LLMTimeoutError, LLMUnavailableError
+from contextlib import asynccontextmanager
 
-app = FastAPI()
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    get_settings()
+    yield
+
+app = FastAPI(lifespan=lifespan)
+
+
 logger = logging.getLogger(__name__)
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
@@ -43,7 +52,7 @@ class ChatResponse(BaseModel):
     model: str
     message_count: int
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
-    stop_reason: str | None
+    finish_reason: FinishReason
     input_tokens: int
     output_tokens: int
 
@@ -97,7 +106,7 @@ async def chat(request: ChatRequest, llm: LLMDep):
         "reply": result.text,
         "model": result.model,
         "message_count": len(request.messages),
-        "stop_reason": result.stop_reason,
+        "finish_reason": result.finish_reason,
         "input_tokens": result.input_tokens,
         "output_tokens": result.output_tokens,
     }

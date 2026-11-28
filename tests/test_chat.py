@@ -1,7 +1,16 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from llm import LLMConfigError, LLMError, LLMResult, LLMTimeoutError, LLMUnavailableError, get_llm_service
+from llm import (
+    FinishReason,
+    LLMConfigError,
+    LLMError,
+    LLMResult,
+    LLMTimeoutError,
+    LLMUnavailableError,
+    get_llm_service,
+    to_finish_reason,
+)
 from main import app
 
 client = TestClient(app)
@@ -12,12 +21,13 @@ class FakeLLM:
     def __init__(self):
         self.error: Exception | None = None
         self.calls = 0
+        self.finish_reason: FinishReason = "complete"
 
     async def complete(self, messages: list[dict[str, str]], max_tokens: int) -> LLMResult:
         self.calls += 1
         if self.error:
             raise self.error
-        return LLMResult(text="sahte cevap", model="fake-model", stop_reason="end_turn", input_tokens=5, output_tokens=3)
+        return LLMResult(text="sahte cevap", model="fake-model", finish_reason=self.finish_reason, input_tokens=5, output_tokens=3)
 
 
 @pytest.fixture
@@ -61,3 +71,25 @@ def test_unavailable_sets_retry_after(fake_llm):
     fake_llm.error = LLMUnavailableError()
     response = client.post("/chat", json=BODY)
     assert response.headers["retry-after"] == "10"
+
+
+def test_truncated_reply_is_still_200(fake_llm):
+    fake_llm.finish_reason = "truncated"
+    response = client.post("/chat", json=BODY)
+    assert response.status_code == 200
+    assert response.json()["finish_reason"] == "truncated"
+
+
+@pytest.mark.parametrize(
+    ("stop_reason", "expected"),
+    [
+        ("end_turn", "complete"),
+        ("max_tokens", "truncated"),
+        ("model_context_window_exceeded", "truncated"),
+        ("refusal", "refused"),
+        ("tool_use", "other"),
+        (None, "other"),
+    ],
+)
+def test_to_finish_reason(stop_reason, expected):
+    assert to_finish_reason(stop_reason) == expected

@@ -1,5 +1,5 @@
 from functools import lru_cache
-from typing import Annotated
+from typing import Annotated, Literal
 import anthropic
 from fastapi import Depends
 from pydantic import BaseModel
@@ -20,6 +20,19 @@ class LLMUnavailableError(LLMError):
 class LLMConfigError(LLMError):
     pass
 
+FinishReason = Literal["complete", "truncated", "refused", "other"]
+
+def to_finish_reason(stop_reason: str | None) -> FinishReason:
+    match stop_reason:
+        case "end_turn" | "stop_sequence":
+            return "complete"
+        case "max_tokens" | "model_context_window_exceeded":
+            return "truncated"
+        case "refusal":
+            return "refused"
+        case _:
+            return "other"
+
 def to_message_param(role: str, content: str) -> MessageParam:
     match role:
         case "user":
@@ -32,7 +45,7 @@ def to_message_param(role: str, content: str) -> MessageParam:
 class LLMResult(BaseModel):
     text: str
     model: str
-    stop_reason: str | None
+    finish_reason: FinishReason
     input_tokens: int
     output_tokens: int
 
@@ -65,7 +78,7 @@ class LLMService:
         return LLMResult(
             text = text,
             model = response.model,
-            stop_reason = response.stop_reason,
+            finish_reason=to_finish_reason(response.stop_reason),
             input_tokens=response.usage.input_tokens,
             output_tokens=response.usage.output_tokens,
         )
