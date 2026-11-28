@@ -8,6 +8,18 @@ from anthropic.types import MessageParam
 
 SYSTEM_PROMPT = "Kisa ve net cevap ver. Duz metin yaz, markdown kullanma."
 
+class LLMError(Exception):
+    pass
+
+class LLMTimeoutError(LLMError):
+    pass
+
+class LLMUnavailableError(LLMError):
+    pass
+
+class LLMConfigError(LLMError):
+    pass
+
 def to_message_param(role: str, content: str) -> MessageParam:
     match role:
         case "user":
@@ -30,12 +42,25 @@ class LLMService:
         self.model = model
 
     async def complete(self, messages: list[dict[str, str]], max_tokens: int) -> LLMResult:
-        response = await self.client.messages.create(
-            model=self.model,
-            max_tokens=max_tokens,
-            system=SYSTEM_PROMPT,
-            messages=[to_message_param(m["role"], m["content"]) for m in messages],
-        )
+        try:
+            response = await self.client.messages.create(
+                model=self.model,
+                max_tokens=max_tokens,
+                system=SYSTEM_PROMPT,
+                messages=[to_message_param(m["role"], m["content"]) for m in messages],
+            )
+        except anthropic.APITimeoutError as e:
+            raise LLMTimeoutError() from e
+        
+        except (anthropic.RateLimitError, anthropic.InternalServerError, anthropic.APIConnectionError) as e:
+            raise LLMUnavailableError() from e
+        
+        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError, anthropic.PaymentRequiredError, anthropic.NotFoundError) as e:
+            raise LLMConfigError() from e
+        
+        except anthropic.APIStatusError as e:
+            raise LLMError() from e
+        
         text = "".join(block.text for block in response.content if block.type == "text")
         return LLMResult(
             text = text,

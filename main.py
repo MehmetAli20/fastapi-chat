@@ -5,20 +5,24 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 from typing import Annotated
 from config import Settings, get_settings
-from llm import LLMDep
+import logging
+from llm import LLMConfigError, LLMDep, LLMError, LLMTimeoutError, LLMUnavailableError
 
 app = FastAPI()
+logger = logging.getLogger(__name__)
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 FAKE_CONVERSATIONS = {1: "Ilk sohbet", 2: "Ikinci sohbet"}
-class LLMUnavailableError(Exception):
-    pass
 
 class Role(str, Enum):
     user = "user"
     assistant = "assistant"
     system = "system"
+
+class ChatRole(str, Enum):
+    user = "user"
+    assistant = "assistant"
 
 class Message(BaseModel):
     role: ChatRole
@@ -33,10 +37,6 @@ class ChatRequest(BaseModel):
         if messages[0].role is not ChatRole.user:
             raise ValueError("Ilk mesaj 'user' rolunde olmali")
         return messages
-
-class ChatRole(str, Enum):
-    user = "user"
-    assistant = "assistant"
     
 class ChatResponse(BaseModel):
     reply: str
@@ -47,12 +47,20 @@ class ChatResponse(BaseModel):
     input_tokens: int
     output_tokens: int
 
-@app.exception_handler(LLMUnavailableError)
-async def llm_unavailable_exception_handler(request: Request, exc: LLMUnavailableError):
-    return JSONResponse(
-        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        content={"detail": "LLM service is currently unavailable. Please try again later."},
+LLM_ERROR_RESPONSES = {
+    LLMTimeoutError: (status.HTTP_504_GATEWAY_TIMEOUT, "LLM servisi zamaninda cevap vermedi."),
+    LLMUnavailableError: (status.HTTP_503_SERVICE_UNAVAILABLE, "LLM servisi gecici olarak kullanilamiyor."),
+    LLMConfigError: (status.HTTP_500_INTERNAL_SERVER_ERROR, "Sunucu yapilandirma hatasi."),
+}
+
+@app.exception_handler(LLMError)
+async def llm_error_handler(request: Request, exc: LLMError):
+    logger.error("LLM cagrisi basarisiz: %s", type(exc).__name__, exc_info=exc)
+    status_code, detail = LLM_ERROR_RESPONSES.get(
+        type(exc), (status.HTTP_502_BAD_GATEWAY, "LLM servisi beklenmeyen bir cevap verdi.")
     )
+    headers = {"Retry-After": "10"} if status_code == status.HTTP_503_SERVICE_UNAVAILABLE else None
+    return JSONResponse(status_code=status_code, content={"detail": detail}, headers=headers)
 
 @app.get("/info")
 async def get_info(settings: SettingsDep):
@@ -82,9 +90,6 @@ async def get_role(role: Role):
 
 @app.post("/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest, llm: LLMDep):
-    last = request.messages[-1]
-    if last.content == "fail":
-        raise LLMUnavailableError()
 
     messages = [{"role": m.role.value, "content": m.content} for m in request.messages]
     result = await llm.complete(messages, request.max_tokens)
