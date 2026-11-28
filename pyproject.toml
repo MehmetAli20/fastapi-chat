@@ -1,7 +1,7 @@
 [project]
 name = "fastapi-chat"
 version = "0.1.0"
-description = "Add your description here"
+description = "quick practice for fastapi and llm integration"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
@@ -9,3 +9,11 @@ dependencies = [
     "fastapi[standard]>=0.165.0",
     "pydantic-settings>=2.16.3",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
