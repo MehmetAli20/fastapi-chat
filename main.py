@@ -73,7 +73,7 @@ async def llm_error_handler(request: Request, exc: LLMError):
 
 @app.get("/info")
 async def get_info(settings: SettingsDep):
-    return {"app": settings.app_name, "model": settings.llm_model,"key": settings.llm_api_key, "timeout": settings.llm_timeout_seconds }
+        return {"app": settings.app_name, "model": settings.llm_model, "timeout": settings.llm_timeout_seconds}
 
 @app.get("/health")
 async def health_check():
